@@ -1,6 +1,7 @@
-import { NavLink } from 'react-router-dom';
-import { UtensilsCrossed, X } from 'lucide-react';
+import { NavLink, useNavigate } from 'react-router-dom';
+import { LogOut, UtensilsCrossed, X } from 'lucide-react';
 import { useFoodLedger } from '../../app/providers';
+import { useAuth } from '../../contexts/AuthContext';
 import { NAV_ITEMS } from './navItems';
 
 interface MobileNavProps {
@@ -10,7 +11,17 @@ interface MobileNavProps {
 
 export function MobileNav({ drawerOpen, onCloseDrawer }: MobileNavProps) {
   const { settings } = useFoodLedger();
+  const { user, profile, logout } = useAuth();
+  const navigate = useNavigate();
   const bottomItems = NAV_ITEMS.slice(0, 5); // Home, Planner, Expenses, Budget, Analytics
+
+  const displayName = profile?.fullName || settings.profileLabel;
+
+  const handleMobileLogout = async () => {
+    await logout();
+    onCloseDrawer();
+    navigate('/login', { replace: true });
+  };
 
   return (
     <>
@@ -60,9 +71,9 @@ export function MobileNav({ drawerOpen, onCloseDrawer }: MobileNavProps) {
             }}
           >
             <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border-color)' }}>
-              <div className="flex items-center gap-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <span
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border"
                   style={{
                     backgroundColor: 'var(--accent-muted)',
                     borderColor: 'color-mix(in srgb, var(--accent-primary) 35%, transparent)',
@@ -71,10 +82,10 @@ export function MobileNav({ drawerOpen, onCloseDrawer }: MobileNavProps) {
                 >
                   <UtensilsCrossed className="h-4 w-4" />
                 </span>
-                <div>
-                  <div className="text-sm font-bold">{settings.appName}</div>
-                  <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    {settings.profileLabel}
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold">{displayName}</div>
+                  <div className="truncate text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    {user?.email ?? settings.appName}
                   </div>
                 </div>
               </div>
@@ -82,7 +93,7 @@ export function MobileNav({ drawerOpen, onCloseDrawer }: MobileNavProps) {
                 type="button"
                 onClick={onCloseDrawer}
                 aria-label="Close navigation menu"
-                className="flex h-9 w-9 items-center justify-center rounded-lg border"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
                 style={{
                   borderColor: 'var(--border-color)',
                   backgroundColor: 'var(--bg-secondary)',
@@ -113,6 +124,17 @@ export function MobileNav({ drawerOpen, onCloseDrawer }: MobileNavProps) {
                 );
               })}
             </nav>
+
+            <div className="border-t pt-3" style={{ borderColor: 'var(--border-color)' }}>
+              <button
+                type="button"
+                onClick={() => void handleMobileLogout()}
+                className="fl-btn fl-btn-danger w-full"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            </div>
           </aside>
         </div>
       )}

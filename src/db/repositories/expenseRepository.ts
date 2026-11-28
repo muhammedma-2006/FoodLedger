@@ -1,4 +1,5 @@
 import { db, type FoodLedgerDatabase } from '../database';
+import { syncService } from '../../services/syncService';
 import type { Expense, MealCategory } from '../../types/models';
 
 export interface CreateExpenseInput {
@@ -22,6 +23,9 @@ export interface UpdateExpenseInput {
 }
 
 export function createExpenseRepository(database: FoodLedgerDatabase = db) {
+  const shouldSync = () => database === db && Boolean(syncService.getActiveUserId());
+  const activeUserId = () => (database === db ? syncService.getActiveUserId() ?? undefined : undefined);
+
   return {
     async getAll(): Promise<Expense[]> {
       return database.expenses.toArray();
@@ -39,6 +43,7 @@ export function createExpenseRepository(database: FoodLedgerDatabase = db) {
       const now = new Date().toISOString();
       const expense: Expense = {
         id: crypto.randomUUID(),
+        userId: activeUserId(),
         mealId: input.mealId || undefined,
         date: input.date,
         category: input.category,
@@ -50,6 +55,15 @@ export function createExpenseRepository(database: FoodLedgerDatabase = db) {
         updatedAt: now,
       };
       await database.expenses.add(expense);
+      if (shouldSync()) {
+        await syncService.enqueueOrPushMutation({
+          entity: 'expenses',
+          recordId: expense.id,
+          action: 'upsert',
+          payload: expense as unknown as Record<string, unknown>,
+          baseUpdatedAt: expense.updatedAt,
+        });
+      }
       return expense;
     },
 
@@ -61,6 +75,7 @@ export function createExpenseRepository(database: FoodLedgerDatabase = db) {
       const updated: Expense = {
         ...existing,
         ...input,
+        userId: existing.userId ?? activeUserId(),
         mealName: input.mealName !== undefined ? input.mealName.trim() : existing.mealName,
         amount:
           input.amount !== undefined ? Math.round(input.amount * 100) / 100 : existing.amount,
@@ -72,11 +87,29 @@ export function createExpenseRepository(database: FoodLedgerDatabase = db) {
         updatedAt: new Date().toISOString(),
       };
       await database.expenses.put(updated);
+      if (shouldSync()) {
+        await syncService.enqueueOrPushMutation({
+          entity: 'expenses',
+          recordId: updated.id,
+          action: 'upsert',
+          payload: updated as unknown as Record<string, unknown>,
+          baseUpdatedAt: existing.updatedAt,
+        });
+      }
       return updated;
     },
 
     async remove(id: string): Promise<void> {
+      const existing = await database.expenses.get(id);
       await database.expenses.delete(id);
+      if (shouldSync()) {
+        await syncService.enqueueOrPushMutation({
+          entity: 'expenses',
+          recordId: id,
+          action: 'delete',
+          baseUpdatedAt: existing?.updatedAt,
+        });
+      }
     },
   };
 }

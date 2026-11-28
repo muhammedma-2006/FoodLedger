@@ -1,5 +1,6 @@
 import { db, type FoodLedgerDatabase } from '../database';
 import { buildMealsForWeekFromTemplate } from '../seed';
+import { syncService } from '../../services/syncService';
 import type { Meal, MealCategory, MealStatus } from '../../types/models';
 import { addDays, getWeekDays } from '../../utils/dates';
 
@@ -24,6 +25,9 @@ export interface UpdateMealInput {
 }
 
 export function createMealRepository(database: FoodLedgerDatabase = db) {
+  const shouldSync = () => database === db && Boolean(syncService.getActiveUserId());
+  const activeUserId = () => (database === db ? syncService.getActiveUserId() ?? undefined : undefined);
+
   return {
     async getAll(): Promise<Meal[]> {
       return database.meals.toArray();
@@ -41,6 +45,7 @@ export function createMealRepository(database: FoodLedgerDatabase = db) {
       const now = new Date().toISOString();
       const meal: Meal = {
         id: crypto.randomUUID(),
+        userId: activeUserId(),
         date: input.date,
         category: input.category,
         name: input.name.trim(),
@@ -52,6 +57,15 @@ export function createMealRepository(database: FoodLedgerDatabase = db) {
         updatedAt: now,
       };
       await database.meals.add(meal);
+      if (shouldSync()) {
+        await syncService.enqueueOrPushMutation({
+          entity: 'meals',
+          recordId: meal.id,
+          action: 'upsert',
+          payload: meal as unknown as Record<string, unknown>,
+          baseUpdatedAt: meal.updatedAt,
+        });
+      }
       return meal;
     },
 
@@ -63,11 +77,21 @@ export function createMealRepository(database: FoodLedgerDatabase = db) {
       const updated: Meal = {
         ...existing,
         ...input,
+        userId: existing.userId ?? activeUserId(),
         name: input.name !== undefined ? input.name.trim() : existing.name,
         notes: input.notes !== undefined ? input.notes.trim() || undefined : existing.notes,
         updatedAt: new Date().toISOString(),
       };
       await database.meals.put(updated);
+      if (shouldSync()) {
+        await syncService.enqueueOrPushMutation({
+          entity: 'meals',
+          recordId: updated.id,
+          action: 'upsert',
+          payload: updated as unknown as Record<string, unknown>,
+          baseUpdatedAt: existing.updatedAt,
+        });
+      }
       return updated;
     },
 
@@ -76,7 +100,16 @@ export function createMealRepository(database: FoodLedgerDatabase = db) {
     },
 
     async remove(id: string): Promise<void> {
+      const existing = await database.meals.get(id);
       await database.meals.delete(id);
+      if (shouldSync()) {
+        await syncService.enqueueOrPushMutation({
+          entity: 'meals',
+          recordId: id,
+          action: 'delete',
+          baseUpdatedAt: existing?.updatedAt,
+        });
+      }
     },
 
     async duplicate(id: string, targetDate?: string): Promise<Meal> {
@@ -97,9 +130,15 @@ export function createMealRepository(database: FoodLedgerDatabase = db) {
       const sourceMeals = await database.meals.where('date').equals(sourceDate).toArray();
       if (sourceMeals.length === 0) return [];
 
+      const existingTarget = replaceExisting
+        ? await database.meals.where('date').equals(targetDate).toArray()
+        : [];
+
       const now = new Date().toISOString();
+      const userId = activeUserId();
       const cloned: Meal[] = sourceMeals.map((m) => ({
         id: crypto.randomUUID(),
+        userId,
         date: targetDate,
         category: m.category,
         name: m.name,
@@ -118,6 +157,26 @@ export function createMealRepository(database: FoodLedgerDatabase = db) {
         await database.meals.bulkAdd(cloned);
       });
 
+      if (shouldSync()) {
+        for (const old of existingTarget) {
+          await syncService.enqueueOrPushMutation({
+            entity: 'meals',
+            recordId: old.id,
+            action: 'delete',
+            baseUpdatedAt: old.updatedAt,
+          });
+        }
+        for (const item of cloned) {
+          await syncService.enqueueOrPushMutation({
+            entity: 'meals',
+            recordId: item.id,
+            action: 'upsert',
+            payload: item as unknown as Record<string, unknown>,
+            baseUpdatedAt: item.updatedAt,
+          });
+        }
+      }
+
       return cloned;
     },
 
@@ -125,7 +184,11 @@ export function createMealRepository(database: FoodLedgerDatabase = db) {
       const days = getWeekDays(weekStartKey);
       const start = days[0];
       const end = days[6];
-      const templateMeals = buildMealsForWeekFromTemplate(weekStartKey, false);
+      const existingWeek = replaceExisting
+        ? await database.meals.where('date').between(start, end, true, true).toArray()
+        : [];
+
+      const templateMeals = buildMealsForWeekFromTemplate(weekStartKey, false, activeUserId());
 
       await database.transaction('rw', database.meals, async () => {
         if (replaceExisting) {
@@ -133,6 +196,26 @@ export function createMealRepository(database: FoodLedgerDatabase = db) {
         }
         await database.meals.bulkAdd(templateMeals);
       });
+
+      if (shouldSync()) {
+        for (const old of existingWeek) {
+          await syncService.enqueueOrPushMutation({
+            entity: 'meals',
+            recordId: old.id,
+            action: 'delete',
+            baseUpdatedAt: old.updatedAt,
+          });
+        }
+        for (const item of templateMeals) {
+          await syncService.enqueueOrPushMutation({
+            entity: 'meals',
+            recordId: item.id,
+            action: 'upsert',
+            payload: item as unknown as Record<string, unknown>,
+            baseUpdatedAt: item.updatedAt,
+          });
+        }
+      }
 
       return templateMeals;
     },
@@ -143,9 +226,16 @@ export function createMealRepository(database: FoodLedgerDatabase = db) {
       const prevMeals = await database.meals.where('date').between(prevStart, prevEnd, true, true).toArray();
       if (prevMeals.length === 0) return [];
 
+      const targetEnd = addDays(targetWeekStartKey, 6);
+      const existingTarget = replaceExisting
+        ? await database.meals.where('date').between(targetWeekStartKey, targetEnd, true, true).toArray()
+        : [];
+
       const now = new Date().toISOString();
+      const userId = activeUserId();
       const cloned: Meal[] = prevMeals.map((m) => ({
         id: crypto.randomUUID(),
+        userId,
         date: addDays(m.date, 7),
         category: m.category,
         name: m.name,
@@ -157,13 +247,32 @@ export function createMealRepository(database: FoodLedgerDatabase = db) {
         updatedAt: now,
       }));
 
-      const targetEnd = addDays(targetWeekStartKey, 6);
       await database.transaction('rw', database.meals, async () => {
         if (replaceExisting) {
           await database.meals.where('date').between(targetWeekStartKey, targetEnd, true, true).delete();
         }
         await database.meals.bulkAdd(cloned);
       });
+
+      if (shouldSync()) {
+        for (const old of existingTarget) {
+          await syncService.enqueueOrPushMutation({
+            entity: 'meals',
+            recordId: old.id,
+            action: 'delete',
+            baseUpdatedAt: old.updatedAt,
+          });
+        }
+        for (const item of cloned) {
+          await syncService.enqueueOrPushMutation({
+            entity: 'meals',
+            recordId: item.id,
+            action: 'upsert',
+            payload: item as unknown as Record<string, unknown>,
+            baseUpdatedAt: item.updatedAt,
+          });
+        }
+      }
 
       return cloned;
     },

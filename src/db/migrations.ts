@@ -31,4 +31,13 @@ export function applyMigrations(database: FoodLedgerDatabase): void {
           }
         });
     });
+
+  database.version(3).stores({
+    meals: 'id, userId, date, category, status, [date+category]',
+    expenses: 'id, userId, mealId, date, category, amount, [date+category]',
+    budgets: 'id, userId',
+    journalEntries: 'id, userId, date, category, mealId, expenseId, [date+category], rating',
+    settings: 'id, userId',
+    syncQueue: 'id, userId, entity, recordId, createdAt',
+  });
 }

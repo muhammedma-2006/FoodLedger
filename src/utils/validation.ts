@@ -1,8 +1,87 @@
 import type { Budget, MealCategory, MealStatus, ValidationResult } from '../types/models';
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CATEGORIES: MealCategory[] = ['breakfast', 'lunch', 'dinner'];
 const STATUSES: MealStatus[] = ['planned', 'completed', 'skipped'];
+
+export function validateEmail(email: string): string | null {
+  const trimmed = email.trim();
+  if (!trimmed) return 'Email address is required.';
+  if (!EMAIL_REGEX.test(trimmed)) return 'Enter a valid email address.';
+  return null;
+}
+
+export function validatePasswordPolicy(password: string): string | null {
+  if (!password) return 'Password is required.';
+  if (password.length < 8) return 'Password must be at least 8 characters long.';
+  if (!/[A-Z]/.test(password)) return 'Password must include at least one uppercase letter.';
+  if (!/[a-z]/.test(password)) return 'Password must include at least one lowercase letter.';
+  if (!/[0-9]/.test(password)) return 'Password must include at least one number.';
+  return null;
+}
+
+export function validateSignupInput(input: {
+  fullName: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
+}): ValidationResult {
+  const errors: Record<string, string> = {};
+
+  if (!input.fullName.trim()) {
+    errors.fullName = 'Full name is required.';
+  } else if (input.fullName.trim().length < 2) {
+    errors.fullName = 'Full name must be at least 2 characters.';
+  } else if (input.fullName.trim().length > 80) {
+    errors.fullName = 'Full name must be 80 characters or fewer.';
+  }
+
+  const emailErr = validateEmail(input.email);
+  if (emailErr) errors.email = emailErr;
+
+  const pwdErr = validatePasswordPolicy(input.password);
+  if (pwdErr) errors.password = pwdErr;
+
+  if (!input.confirmPassword) {
+    errors.confirmPassword = 'Please confirm your password.';
+  } else if (input.password !== input.confirmPassword) {
+    errors.confirmPassword = 'Passwords do not match.';
+  }
+
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function validateLoginInput(input: { email: string; password: string }): ValidationResult {
+  const errors: Record<string, string> = {};
+
+  const emailErr = validateEmail(input.email);
+  if (emailErr) errors.email = emailErr;
+
+  if (!input.password) {
+    errors.password = 'Password is required.';
+  }
+
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function validatePasswordResetInput(input: {
+  password: string;
+  confirmPassword: string;
+}): ValidationResult {
+  const errors: Record<string, string> = {};
+
+  const pwdErr = validatePasswordPolicy(input.password);
+  if (pwdErr) errors.password = pwdErr;
+
+  if (!input.confirmPassword) {
+    errors.confirmPassword = 'Please confirm your new password.';
+  } else if (input.password !== input.confirmPassword) {
+    errors.confirmPassword = 'Passwords do not match.';
+  }
+
+  return { valid: Object.keys(errors).length === 0, errors };
+}
 
 export function validateMealInput(input: {
   name: string;

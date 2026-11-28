@@ -51,36 +51,43 @@ export const WEEKLY_TEMPLATE_BY_DAY: Record<number, MealTemplateSlot[]> = {
 export const DEFAULT_BUDGET_ID = 'default-budget';
 export const DEFAULT_SETTINGS_ID = 'app-settings';
 
-export function createDefaultBudget(): Budget {
+export function createDefaultBudget(userId?: string, id?: string): Budget {
+  const now = new Date().toISOString();
   return {
-    id: DEFAULT_BUDGET_ID,
+    id: id ?? DEFAULT_BUDGET_ID,
+    userId,
     weeklyLimit: 7850,
     dailyLimit: undefined,
     monthlyLimit: undefined,
     warningThreshold: 80,
     currency: 'INR',
-    updatedAt: new Date().toISOString(),
+    createdAt: now,
+    updatedAt: now,
   };
 }
 
-export function createDefaultSettings(): AppSettings {
+export function createDefaultSettings(userId?: string, id?: string, profileLabel?: string): AppSettings {
+  const now = new Date().toISOString();
   return {
-    id: DEFAULT_SETTINGS_ID,
+    id: id ?? DEFAULT_SETTINGS_ID,
+    userId,
     appName: 'FoodLedger',
-    profileLabel: 'My Food Account',
+    profileLabel: profileLabel?.trim() || 'My Food Account',
     currency: 'INR',
     weekStartDay: 'monday',
     theme: 'dark',
     dateFormat: 'DD MMM YYYY',
     browserNotifications: false,
     seededInitialPlan: false,
-    updatedAt: new Date().toISOString(),
+    createdAt: now,
+    updatedAt: now,
   };
 }
 
 export function buildMealsForWeekFromTemplate(
   weekStartKey: string,
-  deterministicIds = false
+  deterministicIds = false,
+  userId?: string
 ): Meal[] {
   const days = getWeekDays(weekStartKey);
   const now = new Date().toISOString();
@@ -94,6 +101,7 @@ export function buildMealsForWeekFromTemplate(
         id: deterministicIds
           ? `seed-${date}-${slot.category}`
           : crypto.randomUUID(),
+        userId,
         date,
         category: slot.category,
         name: slot.name,

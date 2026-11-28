@@ -1,6 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { BrowserRouter } from 'react-router-dom';
-import { AppShell } from '../components/layout/AppShell';
 import { AppProviders } from './providers';
 import { AppRoutes } from './routes';
 
@@ -49,9 +48,7 @@ export function App() {
     <AppErrorBoundary>
       <BrowserRouter>
         <AppProviders>
-          <AppShell>
-            <AppRoutes />
-          </AppShell>
+          <AppRoutes />
         </AppProviders>
       </BrowserRouter>
     </AppErrorBoundary>

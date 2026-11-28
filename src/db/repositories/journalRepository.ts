@@ -1,4 +1,5 @@
 import { db, type FoodLedgerDatabase } from '../database';
+import { syncService } from '../../services/syncService';
 import type { JournalEntry, MealCategory } from '../../types/models';
 
 export interface CreateJournalEntryInput {
@@ -24,6 +25,9 @@ export interface UpdateJournalEntryInput {
 }
 
 export function createJournalRepository(database: FoodLedgerDatabase = db) {
+  const shouldSync = () => database === db && Boolean(syncService.getActiveUserId());
+  const activeUserId = () => (database === db ? syncService.getActiveUserId() ?? undefined : undefined);
+
   return {
     async getAll(): Promise<JournalEntry[]> {
       return database.journalEntries.toArray();
@@ -33,6 +37,7 @@ export function createJournalRepository(database: FoodLedgerDatabase = db) {
       const now = new Date().toISOString();
       const entry: JournalEntry = {
         id: crypto.randomUUID(),
+        userId: activeUserId(),
         mealId: input.mealId,
         expenseId: input.expenseId,
         date: input.date,
@@ -46,6 +51,15 @@ export function createJournalRepository(database: FoodLedgerDatabase = db) {
         updatedAt: now,
       };
       await database.journalEntries.add(entry);
+      if (shouldSync()) {
+        await syncService.enqueueOrPushMutation({
+          entity: 'journal_entries',
+          recordId: entry.id,
+          action: 'upsert',
+          payload: entry as unknown as Record<string, unknown>,
+          baseUpdatedAt: entry.updatedAt,
+        });
+      }
       return entry;
     },
 
@@ -55,6 +69,7 @@ export function createJournalRepository(database: FoodLedgerDatabase = db) {
       const updated: JournalEntry = {
         ...existing,
         ...input,
+        userId: existing.userId ?? activeUserId(),
         foodName: input.foodName !== undefined ? input.foodName.trim() : existing.foodName,
         description:
           input.description !== undefined
@@ -63,11 +78,29 @@ export function createJournalRepository(database: FoodLedgerDatabase = db) {
         updatedAt: new Date().toISOString(),
       };
       await database.journalEntries.put(updated);
+      if (shouldSync()) {
+        await syncService.enqueueOrPushMutation({
+          entity: 'journal_entries',
+          recordId: updated.id,
+          action: 'upsert',
+          payload: updated as unknown as Record<string, unknown>,
+          baseUpdatedAt: existing.updatedAt,
+        });
+      }
       return updated;
     },
 
     async remove(id: string): Promise<void> {
+      const existing = await database.journalEntries.get(id);
       await database.journalEntries.delete(id);
+      if (shouldSync()) {
+        await syncService.enqueueOrPushMutation({
+          entity: 'journal_entries',
+          recordId: id,
+          action: 'delete',
+          baseUpdatedAt: existing?.updatedAt,
+        });
+      }
     },
   };
 }

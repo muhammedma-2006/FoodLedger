@@ -9,9 +9,12 @@ import {
 } from 'react';
 import { ExpenseFormModal } from '../components/forms/ExpenseFormModal';
 import { MealFormModal } from '../components/forms/MealFormModal';
+import { Dialog } from '../components/ui/Dialog';
+import { AuthProvider, useAuth } from '../contexts/AuthContext';
 import { settingsRepository } from '../db/repositories/settingsRepository';
 import { useFoodLedgerData, type FoodLedgerState } from '../hooks/useFoodLedgerData';
-import { ToastProvider } from '../hooks/useToast';
+import { ToastProvider, useToast } from '../hooks/useToast';
+import { syncService } from '../services/syncService';
 import type { Expense, Meal, MealCategory } from '../types/models';
 import { getBudgetStatus, getWeeklyActualExpenses, type BudgetStatusSummary } from '../utils/calculations';
 import { addDays, getWeekStart, toLocalDateKey } from '../utils/dates';
@@ -39,11 +42,15 @@ interface FoodLedgerContextValue extends FoodLedgerState {
   toggleTheme: () => Promise<void>;
   openMealModal: (opts?: MealModalOptions) => void;
   openExpenseModal: (opts?: ExpenseModalOptions) => void;
+  syncNow: () => Promise<void>;
+  resolveSyncConflict: (conflictId: string, resolution: 'cloud' | 'local') => Promise<void>;
 }
 
 const FoodLedgerContext = createContext<FoodLedgerContextValue | null>(null);
 
 function FoodLedgerStateProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const { showToast } = useToast();
   const state = useFoodLedgerData();
   const todayKey = useMemo(() => toLocalDateKey(), []);
   const [selectedWeekStart, setSelectedWeekStart] = useState<string>(() =>
@@ -92,6 +99,7 @@ function FoodLedgerStateProvider({ children }: { children: ReactNode }) {
 
   // Keyboard shortcuts: Alt+M (Add Meal), Alt+E (Record Expense)
   useEffect(() => {
+    if (!user) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isInput =
@@ -112,7 +120,7 @@ function FoodLedgerStateProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openExpenseModal, openMealModal, todayKey]);
+  }, [user, openExpenseModal, openMealModal, todayKey]);
 
   const weeklyBudgetStatus = useMemo(() => {
     const spent = getWeeklyActualExpenses(state.expenses, selectedWeekStart);
@@ -140,6 +148,24 @@ function FoodLedgerStateProvider({ children }: { children: ReactNode }) {
     setSelectedWeekStart(getWeekStart(todayKey, state.settings.weekStartDay));
   }, [todayKey, state.settings.weekStartDay]);
 
+  const syncNow = useCallback(async () => {
+    if (!user) return;
+    await syncService.syncNow(user.id);
+    showToast('Cloud data synchronized.');
+  }, [user, showToast]);
+
+  const resolveSyncConflict = useCallback(
+    async (conflictId: string, resolution: 'cloud' | 'local') => {
+      await syncService.resolveConflict(conflictId, resolution);
+      showToast(
+        resolution === 'cloud'
+          ? 'Kept latest cloud version.'
+          : 'Updated cloud with local changes.'
+      );
+    },
+    [showToast]
+  );
+
   const value: FoodLedgerContextValue = {
     ...state,
     todayKey,
@@ -152,26 +178,78 @@ function FoodLedgerStateProvider({ children }: { children: ReactNode }) {
     toggleTheme,
     openMealModal,
     openExpenseModal,
+    syncNow,
+    resolveSyncConflict,
   };
+
+  const activeConflict = state.syncStatus.conflicts[0] ?? null;
 
   return (
     <FoodLedgerContext.Provider value={value}>
       {children}
-      <MealFormModal
-        open={mealModal.open}
-        onClose={() => setMealModal({ open: false })}
-        editingMeal={mealModal.opts?.editingMeal}
-        defaultDate={mealModal.opts?.defaultDate ?? todayKey}
-        defaultCategory={mealModal.opts?.defaultCategory}
-      />
-      <ExpenseFormModal
-        open={expenseModal.open}
-        onClose={() => setExpenseModal({ open: false })}
-        meals={state.meals}
-        editingExpense={expenseModal.opts?.editingExpense}
-        defaultMeal={expenseModal.opts?.defaultMeal}
-        defaultDate={expenseModal.opts?.defaultDate ?? todayKey}
-      />
+      {user && (
+        <>
+          <MealFormModal
+            open={mealModal.open}
+            onClose={() => setMealModal({ open: false })}
+            editingMeal={mealModal.opts?.editingMeal}
+            defaultDate={mealModal.opts?.defaultDate ?? todayKey}
+            defaultCategory={mealModal.opts?.defaultCategory}
+          />
+          <ExpenseFormModal
+            open={expenseModal.open}
+            onClose={() => setExpenseModal({ open: false })}
+            meals={state.meals}
+            editingExpense={expenseModal.opts?.editingExpense}
+            defaultMeal={expenseModal.opts?.defaultMeal}
+            defaultDate={mealModal.opts?.defaultDate ?? todayKey}
+          />
+          <Dialog
+            open={Boolean(activeConflict)}
+            onClose={() => undefined}
+            title="Sync Conflict Detected"
+            subtitle="Newer cloud changes exist for this record. Choose which version to keep."
+          >
+            {activeConflict && (
+              <div className="space-y-4 text-xs">
+                <div className="font-semibold text-sm">
+                  {activeConflict.label} ({activeConflict.entity})
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-secondary)' }}>
+                    <div className="font-semibold mb-1">Local Offline Edit</div>
+                    <div style={{ color: 'var(--text-secondary)' }}>
+                      Updated: {new Date(activeConflict.localUpdatedAt).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border p-3" style={{ borderColor: 'var(--accent-primary)', backgroundColor: 'var(--accent-muted)' }}>
+                    <div className="font-semibold mb-1">Cloud Version (Newer)</div>
+                    <div style={{ color: 'var(--text-secondary)' }}>
+                      Updated: {new Date(activeConflict.cloudUpdatedAt).toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => void resolveSyncConflict(activeConflict.id, 'local')}
+                    className="fl-btn fl-btn-secondary"
+                  >
+                    Overwrite with Local
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void resolveSyncConflict(activeConflict.id, 'cloud')}
+                    className="fl-btn fl-btn-primary"
+                  >
+                    Keep Cloud Version
+                  </button>
+                </div>
+              </div>
+            )}
+          </Dialog>
+        </>
+      )}
     </FoodLedgerContext.Provider>
   );
 }
@@ -179,7 +257,9 @@ function FoodLedgerStateProvider({ children }: { children: ReactNode }) {
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <ToastProvider>
-      <FoodLedgerStateProvider>{children}</FoodLedgerStateProvider>
+      <AuthProvider>
+        <FoodLedgerStateProvider>{children}</FoodLedgerStateProvider>
+      </AuthProvider>
     </ToastProvider>
   );
 }

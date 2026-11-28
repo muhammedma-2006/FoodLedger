@@ -1,18 +1,26 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Bell,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Cloud,
+  CloudOff,
+  LogOut,
   Menu,
   Moon,
+  RefreshCw,
+  Settings,
   Sun,
   User,
   UtensilsCrossed,
 } from 'lucide-react';
 import { useFoodLedger } from '../../app/providers';
+import { useAuth } from '../../contexts/AuthContext';
 import { formatINR } from '../../utils/currency';
 import { formatDateKey, formatWeekRangeLabel, getWeekStart } from '../../utils/dates';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 
 interface HeaderProps {
   onOpenMobileMenu: () => void;
@@ -27,10 +35,18 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
     goToCurrentWeek,
     weeklyBudgetStatus,
     settings,
+    syncStatus,
+    syncNow,
     toggleTheme,
   } = useFoodLedger();
 
+  const { user, profile, logout } = useAuth();
+  const navigate = useNavigate();
+
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const currentWeekStart = getWeekStart(todayKey, settings.weekStartDay);
   const isCurrentWeek = selectedWeekStart === currentWeekStart;
@@ -39,6 +55,20 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
     weeklyBudgetStatus.state === 'warning' ||
     weeklyBudgetStatus.state === 'at_limit' ||
     weeklyBudgetStatus.state === 'exceeded';
+
+  const displayName = profile?.fullName || settings.profileLabel || 'My Food Account';
+  const displayEmail = profile?.email || user?.email || '';
+
+  const handleConfirmLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+      setConfirmLogoutOpen(false);
+      navigate('/login', { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
+  };
 
   return (
     <header
@@ -136,12 +166,59 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
           </button>
         </div>
 
-        {/* Right: Notification indicator, theme toggle, user profile label */}
+        {/* Right: Sync indicator, budget alerts, theme toggle, user profile menu */}
         <div className="order-2 flex items-center gap-2 sm:order-3">
+          {/* Cloud Sync Status */}
+          <button
+            type="button"
+            onClick={() => void syncNow()}
+            disabled={!syncStatus.isOnline || syncStatus.isSyncing}
+            title={
+              !syncStatus.isOnline
+                ? `Offline (${syncStatus.pendingCount} pending)`
+                : syncStatus.isSyncing
+                  ? 'Synchronizing with Supabase...'
+                  : syncStatus.pendingCount > 0
+                    ? `${syncStatus.pendingCount} pending change(s) — click to sync`
+                    : 'Cloud synced — click to refresh'
+            }
+            aria-label="Cloud synchronization status"
+            className="hidden sm:flex h-10 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors"
+            style={{
+              borderColor:
+                syncStatus.conflicts.length > 0 || !syncStatus.isOnline
+                  ? 'var(--warning)'
+                  : 'var(--border-color)',
+              backgroundColor: 'var(--bg-secondary)',
+              color: !syncStatus.isOnline ? 'var(--warning)' : 'var(--text-secondary)',
+            }}
+          >
+            {!syncStatus.isOnline ? (
+              <CloudOff className="h-3.5 w-3.5" style={{ color: 'var(--warning)' }} />
+            ) : syncStatus.isSyncing ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--accent-primary)' }} />
+            ) : (
+              <Cloud className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+            )}
+            <span className="hidden xl:inline">
+              {!syncStatus.isOnline
+                ? `Offline${syncStatus.pendingCount > 0 ? ` (${syncStatus.pendingCount})` : ''}`
+                : syncStatus.isSyncing
+                  ? 'Syncing'
+                  : syncStatus.pendingCount > 0
+                    ? `${syncStatus.pendingCount} pending`
+                    : 'Synced'}
+            </span>
+          </button>
+
+          {/* Budget Alerts */}
           <div className="relative">
             <button
               type="button"
-              onClick={() => setAlertsOpen((v) => !v)}
+              onClick={() => {
+                setAlertsOpen((v) => !v);
+                setProfileMenuOpen(false);
+              }}
               aria-label="Budget alerts"
               aria-expanded={alertsOpen}
               className="relative flex h-10 w-10 items-center justify-center rounded-xl border transition-colors"
@@ -247,19 +324,122 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
             )}
           </button>
 
-          <Link
-            to="/settings"
-            className="hidden lg:flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium"
-            style={{
-              borderColor: 'var(--border-color)',
-              backgroundColor: 'var(--bg-secondary)',
-            }}
-          >
-            <User className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
-            <span>{settings.profileLabel}</span>
-          </Link>
+          {/* User Profile Menu with Logout */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setProfileMenuOpen((v) => !v);
+                setAlertsOpen(false);
+              }}
+              aria-label="User profile menu"
+              aria-expanded={profileMenuOpen}
+              className="flex h-10 items-center gap-2 rounded-xl border px-2.5 text-xs font-medium transition-colors"
+              style={{
+                borderColor: 'var(--border-color)',
+                backgroundColor: 'var(--bg-secondary)',
+              }}
+            >
+              {profile?.avatarUrl ? (
+                <img
+                  src={profile.avatarUrl}
+                  alt=""
+                  className="h-6 w-6 rounded-full object-cover"
+                />
+              ) : (
+                <span
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold"
+                  style={{
+                    backgroundColor: 'var(--accent-muted)',
+                    color: 'var(--accent-primary)',
+                  }}
+                >
+                  {displayName.charAt(0).toUpperCase()}
+                </span>
+              )}
+              <span className="hidden lg:inline max-w-[130px] truncate">{displayName}</span>
+              <ChevronDown className="h-3.5 w-3.5 hidden sm:inline" style={{ color: 'var(--text-secondary)' }} />
+            </button>
+
+            {profileMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Account options"
+                className="fl-card absolute right-0 top-12 z-40 w-64 p-2 shadow-xl"
+              >
+                <div className="border-b px-3 py-2.5" style={{ borderColor: 'var(--border-color)' }}>
+                  <div className="truncate text-sm font-semibold">{displayName}</div>
+                  {displayEmail && (
+                    <div className="truncate text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      {displayEmail}
+                    </div>
+                  )}
+                </div>
+
+                <div className="py-1 space-y-0.5">
+                  <Link
+                    to="/settings"
+                    role="menuitem"
+                    onClick={() => setProfileMenuOpen(false)}
+                    className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium hover:bg-[var(--bg-secondary)]"
+                  >
+                    <User className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                    <span>Profile & Account</span>
+                  </Link>
+                  <Link
+                    to="/settings"
+                    role="menuitem"
+                    onClick={() => setProfileMenuOpen(false)}
+                    className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium hover:bg-[var(--bg-secondary)]"
+                  >
+                    <Settings className="h-4 w-4" style={{ color: 'var(--text-secondary)' }} />
+                    <span>Preferences & Backups</span>
+                  </Link>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      void syncNow();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-[var(--bg-secondary)]"
+                  >
+                    <RefreshCw className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                    <span>Sync Cloud Data Now</span>
+                  </button>
+                </div>
+
+                <div className="border-t pt-1" style={{ borderColor: 'var(--border-color)' }}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      setConfirmLogoutOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[var(--danger-muted)]"
+                    style={{ color: 'var(--danger)' }}
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmLogoutOpen}
+        onClose={() => setConfirmLogoutOpen(false)}
+        onConfirm={handleConfirmLogout}
+        title="Sign Out of FoodLedger"
+        description="Your cloud data stays safely stored in your account. Signing out clears your local browser cache until you sign back in."
+        confirmLabel="Sign Out"
+        destructive={false}
+        loading={loggingOut}
+      />
     </header>
   );
 }
