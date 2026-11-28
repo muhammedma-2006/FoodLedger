@@ -1,0 +1,17 @@
+{
+  "name": "FoodLedger",
+  "short_name": "FoodLedger",
+  "description": "Personal Food Planner & Expense Management Dashboard",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090D0B",
+  "theme_color": "#090D0B",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
